@@ -498,18 +498,22 @@ async fn test_run_exec_impl_cancellation_kills_and_reaps_child() {
 
 #[tokio::test]
 async fn test_run_exec_impl_timed_out_leaves_filter_capped_false() {
+    // Edge case: a timed-out command leaves the output filter untouched. The
+    // command must be guaranteed to outlive the timeout; a fast command such as
+    // `git log` can exit before a 1 ms deadline is polled under CI load, which
+    // made this test flaky (main run 46032760193, PR #1874 run 47707214001).
     let filter_table =
         std::sync::Arc::new(crate::filters::load_filter_table(std::path::Path::new(".")));
     assert!(!filter_table.is_empty(), "repo filter table non-empty");
     let (output, _il, _ilp, raw_so, raw_se) = run_exec_impl_with_timeouts(
-        "git log --oneline -30".to_string(),
+        "sleep 2".to_string(),
         None,
         None,
         0,
         None,
         &filter_table,
         tokio_util::sync::CancellationToken::new(),
-        std::time::Duration::from_millis(1),
+        std::time::Duration::from_secs(1), // 1 second timeout, sleep 2 exceeds it
         std::time::Duration::from_millis(500),
     )
     .await;
