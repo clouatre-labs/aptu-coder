@@ -121,8 +121,8 @@ pub struct MetricEvent {
     /// Whether `stdin` was provided to `exec_command`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stdin_provided: bool,
-    /// Whether a `working_dir` parameter was provided. Populated by `edit_overwrite`,
-    /// `edit_replace`, and `exec_command`.
+    /// Whether a `working_dir` parameter was provided. Populated by `analyze_file`,
+    /// `analyze_module`, `edit_overwrite`, `edit_replace`, and `exec_command`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub working_dir_used: bool,
     /// L1 cache eviction count at the time of metric emission. Only populated for cache-related metrics.

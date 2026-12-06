@@ -164,6 +164,10 @@ pub struct AnalyzeFileParams {
     )]
     pub path: String,
 
+    /// Optional base directory for path resolution (default: server CWD).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
+
     /// Limit output to specific sections. Valid values: "functions", "classes", "imports", "references", "calls", "all". The FILE header (path, line count, section counts) is always emitted regardless. Omit for all sections. Ignored when summary=true.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(extend("examples" = [["functions", "classes"], ["functions"], ["imports"]])))]
@@ -186,6 +190,10 @@ pub struct AnalyzeModuleParams {
         schemars(schema_with = "crate::schema_helpers::supported_file_path_schema")
     )]
     pub path: String,
+
+    /// Optional base directory for path resolution (default: server CWD).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
 }
 
 #[non_exhaustive]
@@ -687,6 +695,22 @@ mod tests {
         assert!(
             file_props.contains_key("summary"),
             "summary must be top-level in AnalyzeFileParams schema"
+        );
+        assert!(
+            file_props.contains_key("working_dir"),
+            "working_dir must be top-level in AnalyzeFileParams schema"
+        );
+
+        // Test AnalyzeModuleParams
+        let module_schema = schema_for!(AnalyzeModuleParams);
+        let module_props = module_schema
+            .as_object()
+            .and_then(|o| o.get("properties"))
+            .and_then(|v| v.as_object())
+            .expect("AnalyzeModuleParams must have properties");
+        assert!(
+            module_props.contains_key("working_dir"),
+            "working_dir must be top-level in AnalyzeModuleParams schema"
         );
 
         // Test AnalyzeSymbolParams removed: symbol params pruned with the

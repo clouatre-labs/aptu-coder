@@ -63,7 +63,7 @@ Each line in the JSONL file is one JSON object:
 | `mode` | `string \| null` | Historical: the `mode` value passed to the removed `analyze_symbol` tool. No longer emitted; retained so old JSONL still parses. Omitted from JSONL when `null`. |
 | `impl_only` | `bool` | Historical: `impl_only=true` on the removed `analyze_symbol` tool. No longer emitted. Omitted from JSONL when `false`. |
 | `stdin_provided` | `bool` | `true` when the `stdin` parameter was supplied to `exec_command` (presence-only; content is never recorded). Omitted from JSONL when `false`. |
-| `working_dir_used` | `bool` | `true` when the `working_dir` parameter was supplied to `exec_command`, `edit_overwrite`, or `edit_replace`. Omitted from JSONL when `false`. |
+| `working_dir_used` | `bool` | `true` when the `working_dir` parameter was supplied to `analyze_file`, `analyze_module`, `exec_command`, `edit_overwrite`, or `edit_replace`. Omitted from JSONL when `false`. |
 | `l1_eviction_count` | `u64 \| null` | Historical: number of L1 in-memory LRU evictions of the removed call-graph cache at metric-emission time. No longer emitted. Omitted from JSONL when `null`. |
 | `l2_entry_count` | `u64 \| null` | Historical: approximate number of entries tracked in the removed call-graph L2 disk cache at metric-emission time. No longer emitted. Omitted from JSONL when `null`. |
 | `l2_size_bytes` | `u64 \| null` | Historical: approximate compressed size in bytes of the removed call-graph L2 disk cache at metric-emission time. No longer emitted. Omitted from JSONL when `null`. |

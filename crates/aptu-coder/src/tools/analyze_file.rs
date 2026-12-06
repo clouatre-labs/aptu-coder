@@ -30,10 +30,11 @@ use crate::tools::common::{
 pub(crate) async fn handle_file_details_mode(
     ctx: &AnalyzeFileContext,
     params: &AnalyzeFileParams,
+    resolved_path: &std::path::Path,
 ) -> Result<(Arc<analyze::FileAnalysisOutput>, CacheTier), ErrorData> {
-    let cache_key = std::fs::metadata(&params.path).ok().and_then(|meta| {
+    let cache_key = std::fs::metadata(resolved_path).ok().and_then(|meta| {
         meta.modified().ok().map(|mtime| CacheKey {
-            path: std::path::PathBuf::from(&params.path),
+            path: resolved_path.to_path_buf(),
             modified: mtime,
             mode: AnalysisMode::FileDetails,
         })
@@ -51,7 +52,7 @@ pub(crate) async fn handle_file_details_mode(
     // propagated by re-reading via `analyze_file` -- we never analyze empty
     // bytes and never write an empty-bytes result to the disk cache.
     let read_failed;
-    let file_bytes = match std::fs::read(&params.path) {
+    let file_bytes = match std::fs::read(resolved_path) {
         Ok(bytes) => {
             read_failed = false;
             bytes
@@ -78,12 +79,13 @@ pub(crate) async fn handle_file_details_mode(
         return Ok((arc, CacheTier::L2Disk));
     }
 
+    let resolved_str = resolved_path.to_string_lossy();
     let analysis = if read_failed {
         // Preserve origin/main semantics: retry via the path so the read
         // error propagates (a failed read may cost the retry, like main).
-        analyze::analyze_file(&params.path, None)
+        analyze::analyze_file(&resolved_str, None)
     } else {
-        analyze::analyze_file_from_bytes(&params.path, file_bytes, None)
+        analyze::analyze_file_from_bytes(&resolved_str, file_bytes, None)
     };
     match analysis {
         // Only a successful initial read may write the disk cache; the retry
@@ -130,10 +132,10 @@ pub(crate) async fn handle_file_details_mode(
             analyze::AnalyzeError::Parser(ParserError::UnsupportedLanguage(_)) => {
                 // `file_bytes` was consumed by `analyze_file_from_bytes`; re-read
                 // here to build the fallback preview. Error path only.
-                let file_bytes = std::fs::read(&params.path).unwrap_or_default();
+                let file_bytes = std::fs::read(resolved_path).unwrap_or_default();
                 let source = String::from_utf8_lossy(&file_bytes);
                 let line_count = source.lines().count();
-                let ext = std::path::Path::new(&params.path)
+                let ext = resolved_path
                     .extension()
                     .and_then(|x| x.to_str())
                     .unwrap_or("unknown")
@@ -210,6 +212,7 @@ fn emit_validation_error(
             .fields_projected(params.fields.is_some())
             .summary_mode(params.output_control.summary.unwrap_or(false))
             .is_paginated(cursor.is_some())
+            .working_dir_used(params.working_dir.is_some())
             .build(),
     );
 }
@@ -222,15 +225,16 @@ fn emit_validation_error(
 pub(crate) async fn analyze_file_handler(
     ctx: &AnalyzeFileContext,
     params: AnalyzeFileParams,
+    resolved_path: std::path::PathBuf,
     seq: u32,
     sid: Option<String>,
     t_start: std::time::Instant,
-    param_path: String,
     span: &tracing::Span,
 ) -> Result<CallToolResult, ErrorData> {
     let cursor = normalize_cursor(params.pagination.cursor.as_deref());
+    let working_dir_used = params.working_dir.is_some();
 
-    if std::path::Path::new(&params.path).is_dir() {
+    if resolved_path.is_dir() {
         span.record("error", true);
         span.record("error.type", "invalid_params");
         emit_validation_error(
@@ -239,7 +243,7 @@ pub(crate) async fn analyze_file_handler(
             seq,
             &sid,
             t_start,
-            &param_path,
+            &params.path,
             cursor,
             "invalid_params",
             Some(subtypes::PATH_IS_DIRECTORY),
@@ -266,7 +270,7 @@ pub(crate) async fn analyze_file_handler(
             seq,
             &sid,
             t_start,
-            &param_path,
+            &params.path,
             cursor,
             "invalid_params",
             Some(subtypes::SUMMARY_CURSOR_CONFLICT),
@@ -283,33 +287,35 @@ pub(crate) async fn analyze_file_handler(
         )));
     }
 
-    let (arc_output, file_cache_hit) = match handle_file_details_mode(ctx, &params).await {
-        Ok(v) => v,
-        Err(e) => {
-            span.record("error", true);
-            span.record("error.type", "internal_error");
-            let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
-            let error_type = match e.code {
-                rmcp::model::ErrorCode::INVALID_PARAMS => Some("invalid_params".to_string()),
-                rmcp::model::ErrorCode::INTERNAL_ERROR => Some("internal_error".to_string()),
-                _ => None,
-            };
-            ctx.metrics_tx.send(
-                crate::metrics::MetricEventBuilder::new("analyze_file", "error", dur)
-                    .param_path_depth(crate::metrics::path_component_count(&param_path))
-                    .error_type(error_type)
-                    .session_id(sid.clone())
-                    .seq(Some(seq))
-                    .file_ext(crate::metrics::path_file_ext(&param_path))
-                    .language(crate::metrics::path_language(&param_path))
-                    .fields_projected(params.fields.is_some())
-                    .summary_mode(params.output_control.summary.unwrap_or(false))
-                    .is_paginated(cursor.is_some())
-                    .build(),
-            );
-            return Ok(err_to_tool_result(e));
-        }
-    };
+    let (arc_output, file_cache_hit) =
+        match handle_file_details_mode(ctx, &params, &resolved_path).await {
+            Ok(v) => v,
+            Err(e) => {
+                span.record("error", true);
+                span.record("error.type", "internal_error");
+                let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+                let error_type = match e.code {
+                    rmcp::model::ErrorCode::INVALID_PARAMS => Some("invalid_params".to_string()),
+                    rmcp::model::ErrorCode::INTERNAL_ERROR => Some("internal_error".to_string()),
+                    _ => None,
+                };
+                ctx.metrics_tx.send(
+                    crate::metrics::MetricEventBuilder::new("analyze_file", "error", dur)
+                        .param_path_depth(crate::metrics::path_component_count(&params.path))
+                        .error_type(error_type)
+                        .session_id(sid.clone())
+                        .seq(Some(seq))
+                        .file_ext(crate::metrics::path_file_ext(&params.path))
+                        .language(crate::metrics::path_language(&params.path))
+                        .fields_projected(params.fields.is_some())
+                        .summary_mode(params.output_control.summary.unwrap_or(false))
+                        .is_paginated(cursor.is_some())
+                        .working_dir_used(working_dir_used)
+                        .build(),
+                );
+                return Ok(err_to_tool_result(e));
+            }
+        };
 
     let mut formatted = arc_output.formatted.clone();
     let line_count = arc_output.line_count;
@@ -341,7 +347,7 @@ pub(crate) async fn analyze_file_handler(
             seq,
             &sid,
             t_start,
-            &param_path,
+            &params.path,
             cursor,
             "invalid_params",
             Some(subtypes::OUTPUT_TOO_LARGE),
@@ -373,7 +379,7 @@ pub(crate) async fn analyze_file_handler(
                     seq,
                     &sid,
                     t_start,
-                    &param_path,
+                    &params.path,
                     cursor,
                     error_type,
                     subtype,
@@ -411,7 +417,7 @@ pub(crate) async fn analyze_file_handler(
                             seq,
                             &sid,
                             t_start,
-                            &param_path,
+                            &params.path,
                             cursor,
                             error_type,
                             None,
@@ -469,16 +475,17 @@ pub(crate) async fn analyze_file_handler(
     ctx.metrics_tx.send(
         crate::metrics::MetricEventBuilder::new("analyze_file", "ok", dur)
             .output_chars(final_text.len())
-            .param_path_depth(crate::metrics::path_component_count(&param_path))
+            .param_path_depth(crate::metrics::path_component_count(&params.path))
             .session_id(sid)
             .seq(Some(seq))
             .cache_hit(Some(file_cache_hit != CacheTier::Miss))
             .cache_tier(Some(file_cache_hit.as_str()))
-            .file_ext(crate::metrics::path_file_ext(&param_path))
-            .language(crate::metrics::path_language(&param_path))
+            .file_ext(crate::metrics::path_file_ext(&params.path))
+            .language(crate::metrics::path_language(&params.path))
             .fields_projected(params.fields.is_some())
             .summary_mode(use_summary)
             .is_paginated(cursor.is_some())
+            .working_dir_used(working_dir_used)
             .build(),
     );
     Ok(result)
@@ -579,10 +586,10 @@ mod tests {
         let result1 = analyze_file_handler(
             &ctx,
             make_params(None),
+            path.clone(),
             0,
             None,
             std::time::Instant::now(),
-            path_str.clone(),
             &tracing::Span::none(),
         )
         .await
@@ -604,10 +611,10 @@ mod tests {
         let result2 = analyze_file_handler(
             &ctx,
             make_params(Some(cursor)),
+            path.clone(),
             0,
             None,
             std::time::Instant::now(),
-            path_str.clone(),
             &tracing::Span::none(),
         )
         .await

@@ -38,15 +38,17 @@ pub(crate) struct AnalyzeModuleContext {
 pub(crate) async fn analyze_module_handler(
     ctx: AnalyzeModuleContext,
     params: AnalyzeModuleParams,
+    resolved_path: std::path::PathBuf,
     param_path: String,
     span: &tracing::Span,
     t_start: std::time::Instant,
 ) -> Result<CallToolResult, ErrorData> {
     let sid = ctx.sid.clone();
     let seq = ctx.seq;
+    let working_dir_used = params.working_dir.is_some();
 
     // Issue 340: Guard against directory paths
-    if std::fs::metadata(&params.path)
+    if std::fs::metadata(&resolved_path)
         .map(|m| m.is_dir())
         .unwrap_or(false)
     {
@@ -60,6 +62,7 @@ pub(crate) async fn analyze_module_handler(
                 .error_subtype(Some(PATH_IS_DIRECTORY.to_string()))
                 .session_id(sid.clone())
                 .seq(Some(seq))
+                .working_dir_used(working_dir_used)
                 .build(),
         );
         return Ok(err_to_tool_result(ErrorData::new(
@@ -80,7 +83,7 @@ pub(crate) async fn analyze_module_handler(
     // Uses AnalysisMode::ModuleOnly disk key so entries are distinct from analyze_file.
     // L1 in-memory cache is not used here: the existing L1 stores Arc<FileAnalysisOutput>
     // and adding a new typed slot is out of scope; L2 avoids the parse cost across restarts.
-    let file_bytes = match tokio::fs::read(&params.path).await {
+    let file_bytes = match tokio::fs::read(&resolved_path).await {
         Ok(b) => b,
         Err(_e) => {
             let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
@@ -93,6 +96,7 @@ pub(crate) async fn analyze_module_handler(
                     .seq(Some(seq))
                     .file_ext(crate::metrics::path_file_ext(&param_path))
                     .language(crate::metrics::path_language(&param_path))
+                    .working_dir_used(working_dir_used)
                     .build(),
             );
             return Ok(err_to_tool_result(ErrorData::new(
@@ -117,7 +121,8 @@ pub(crate) async fn analyze_module_handler(
         (cached, CacheTier::L2Disk)
     } else {
         // Cache miss: run the lightweight fast path
-        let mi = match analyze::analyze_module_file(&params.path) {
+        let resolved_str = resolved_path.to_string_lossy();
+        let mi = match analyze::analyze_module_file(&resolved_str) {
             Ok(mi) => mi,
             Err(e) => {
                 let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
@@ -131,12 +136,12 @@ pub(crate) async fn analyze_module_handler(
                 ) {
                     let source = String::from_utf8_lossy(&file_bytes).into_owned();
                     let line_count = source.lines().count();
-                    let name = std::path::Path::new(&params.path)
+                    let name = resolved_path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("")
                         .to_string();
-                    let ext = std::path::Path::new(&params.path)
+                    let ext = resolved_path
                         .extension()
                         .and_then(|x| x.to_str())
                         .unwrap_or("unknown")
@@ -148,6 +153,7 @@ pub(crate) async fn analyze_module_handler(
                             .seq(Some(seq))
                             .file_ext(crate::metrics::path_file_ext(&param_path))
                             .language(crate::metrics::path_language(&param_path))
+                            .working_dir_used(working_dir_used)
                             .build(),
                     );
                     return {
@@ -181,6 +187,7 @@ pub(crate) async fn analyze_module_handler(
                         .seq(Some(seq))
                         .file_ext(crate::metrics::path_file_ext(&param_path))
                         .language(crate::metrics::path_language(&param_path))
+                        .working_dir_used(working_dir_used)
                         .build(),
                 );
                 return Ok(err_to_tool_result(error_data));
@@ -244,6 +251,7 @@ pub(crate) async fn analyze_module_handler(
             .cache_tier(Some(module_tier.as_str()))
             .file_ext(crate::metrics::path_file_ext(&param_path))
             .language(crate::metrics::path_language(&param_path))
+            .working_dir_used(working_dir_used)
             .build(),
     );
     Ok(result)
