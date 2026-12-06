@@ -10,7 +10,7 @@ use tracing::instrument;
 
 use crate::tools::EditHandlerContext;
 use crate::tools::common::{err_to_tool_result, error_meta, no_cache_meta};
-use crate::validation::{canonical_cwd, validate_path_relative_to};
+use crate::validation::{canonical_cwd, path_error_subtype, validate_path_relative_to};
 
 #[instrument(skip(params, ctx, span, t_start), fields(path = %params.path))]
 pub(crate) async fn edit_overwrite(
@@ -30,6 +30,17 @@ pub(crate) async fn edit_overwrite(
             Err(e) => {
                 span.record("error", true);
                 span.record("error.type", "invalid_params");
+                let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+                ctx.metrics_tx.send(
+                    crate::metrics::MetricEventBuilder::new("edit_overwrite", "error", dur)
+                        .param_path_depth(crate::metrics::path_component_count(&params.path))
+                        .error_type(Some("invalid_params".to_string()))
+                        .error_subtype(Some(path_error_subtype(&e).to_string()))
+                        .session_id(ctx.sid.clone())
+                        .seq(Some(ctx.seq))
+                        .working_dir_used(working_dir_used)
+                        .build(),
+                );
                 return Ok(err_to_tool_result(e));
             }
         }
@@ -41,6 +52,17 @@ pub(crate) async fn edit_overwrite(
             Err(e) => {
                 span.record("error", true);
                 span.record("error.type", "invalid_params");
+                let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+                ctx.metrics_tx.send(
+                    crate::metrics::MetricEventBuilder::new("edit_overwrite", "error", dur)
+                        .param_path_depth(crate::metrics::path_component_count(&params.path))
+                        .error_type(Some("invalid_params".to_string()))
+                        .error_subtype(Some(path_error_subtype(&e).to_string()))
+                        .session_id(ctx.sid.clone())
+                        .seq(Some(ctx.seq))
+                        .working_dir_used(working_dir_used)
+                        .build(),
+                );
                 return Ok(err_to_tool_result(e));
             }
         }

@@ -124,6 +124,8 @@ Populated only when `error_type=invalid_params`; `null` for `parse`, `unknown`, 
 | `edit_replace` | `path_not_found` | Path validation: `path` does not exist. |
 | `edit_replace` | `permission_denied` | Path validation: `path` is not accessible. |
 | `edit_replace` | `path_outside_working_dir` | Path validation: `path` resolves outside the working directory. |
+| `edit_overwrite` | `path_not_found` | Path validation: `path` does not exist. |
+| `edit_overwrite` | `path_outside_working_dir` | Path validation: `path` resolves outside the working directory. |
 | `edit_replace` | `path_missing_filename` | Path validation: `path` has no filename component (bare `..`, `.`, or trailing slash). |
 | `edit_replace` | `parent_not_directory` | Path validation: `path`'s parent is not a directory. |
 | `edit_replace` | `path_invalid` | Path validation failed for another reason (invalid path text, inaccessible CWD). |
