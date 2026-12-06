@@ -250,5 +250,6 @@ pub(crate) async fn handle_file_details_mode(
         metrics_tx,
         sid,
     };
-    crate::tools::analyze_file::handle_file_details_mode(&ctx, params).await
+    let resolved_path = std::path::PathBuf::from(&params.path);
+    crate::tools::analyze_file::handle_file_details_mode(&ctx, params, &resolved_path).await
 }

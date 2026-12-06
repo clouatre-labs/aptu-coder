@@ -47,7 +47,7 @@ pub use otel::{
 #[cfg(test)]
 use aptu_coder_core::analyze;
 use aptu_coder_core::{cache, completion};
-use validation::validate_path;
+use validation::{resolve_analyze_path, validate_path};
 
 use crate::tools::common::err_to_tool_result;
 
@@ -491,7 +491,7 @@ impl CodeAnalyzer {
     #[tool(
         name = "analyze_file",
         title = "Analyze File",
-        description = "Functions, types, classes, and imports from a single source file with signatures and line ranges. Fails if directory path supplied; use analyze_directory for directories, analyze_module for a lightweight index (~75% smaller). this tool inspects a known file, not to search. Text block output only; no structured content or output schema. Paginates with an opaque cursor (50); git_ref not supported.",
+        description = "Inspects a known file: functions, types, classes, and imports with signatures and line ranges. Not for search or directories; use analyze_directory for dirs, analyze_module for a compact index (~75% smaller). Set working_dir to resolve relative paths outside server CWD. Text output only; paginates via cursor (50).",
         annotations(
             title = "Analyze File",
             read_only_hint = true,
@@ -513,7 +513,8 @@ impl CodeAnalyzer {
         span.record("gen_ai.operation.name", "execute_tool");
         span.record("gen_ai.tool.name", "analyze_file");
         span.record("path", &params.path);
-        let _validated_path = match validate_path(&params.path, true) {
+        let resolved_path = match resolve_analyze_path(&params.path, params.working_dir.as_deref())
+        {
             Ok(p) => p,
             Err(e) => {
                 span.record("error", true);
@@ -529,7 +530,6 @@ impl CodeAnalyzer {
                 return Ok(err_to_tool_result(e));
             }
         };
-        let param_path = params.path.clone();
         let ctx = tools::AnalyzeFileContext {
             cache: self.cache.clone(),
             disk_cache: self.disk_cache.clone(),
@@ -537,7 +537,13 @@ impl CodeAnalyzer {
             sid: sid.clone(),
         };
         tools::analyze_file::analyze_file_handler(
-            &ctx, params, seq, sid, t_start, param_path, &span,
+            &ctx,
+            params,
+            resolved_path,
+            seq,
+            sid,
+            t_start,
+            &span,
         )
         .await
     }
@@ -546,7 +552,7 @@ impl CodeAnalyzer {
     #[tool(
         name = "analyze_module",
         title = "Analyze Module",
-        description = "Lightweight function and import index for a single source file (~75% smaller than analyze_file): file name, line count, language, function names with line numbers, and the import list. Fails if directory path supplied; use analyze_file for signatures, types, or class details. this tool inspects a known file, not to search. Pagination and git_ref not supported; responses are always a single response.",
+        description = "Compact index of a known file (~75% smaller than analyze_file): name, LOC, language, function names with line numbers, and imports. Not for search or directories; use analyze_directory for dirs, analyze_file for signatures or classes. Set working_dir to resolve relative paths outside server CWD.",
         annotations(
             title = "Analyze Module",
             read_only_hint = true,
@@ -568,7 +574,8 @@ impl CodeAnalyzer {
         span.record("gen_ai.operation.name", "execute_tool");
         span.record("gen_ai.tool.name", "analyze_module");
         span.record("path", &params.path);
-        let _validated_path = match validate_path(&params.path, true) {
+        let resolved_path = match resolve_analyze_path(&params.path, params.working_dir.as_deref())
+        {
             Ok(p) => p,
             Err(e) => {
                 span.record("error", true);
@@ -591,7 +598,15 @@ impl CodeAnalyzer {
             sid: sid.clone(),
             seq,
         };
-        tools::analyze_module::analyze_module_handler(ctx, params, param_path, &span, t_start).await
+        tools::analyze_module::analyze_module_handler(
+            ctx,
+            params,
+            resolved_path,
+            param_path,
+            &span,
+            t_start,
+        )
+        .await
     }
 
     #[instrument(skip(self, context), fields(gen_ai.system = tracing::field::Empty, gen_ai.operation.name = tracing::field::Empty, gen_ai.tool.name = tracing::field::Empty, error = tracing::field::Empty, error.type = tracing::field::Empty, path = tracing::field::Empty, mcp.session.id = tracing::field::Empty, client.name = tracing::field::Empty, client.version = tracing::field::Empty, mcp.client.session.id = tracing::field::Empty))]

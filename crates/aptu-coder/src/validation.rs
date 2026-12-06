@@ -303,6 +303,39 @@ pub(crate) fn validate_path_relative_to(
     Ok(canonical_path)
 }
 
+/// Resolves a target path for `analyze_file` and `analyze_module`.
+///
+/// When `working_dir` is `Some`, delegates to [`validate_path_relative_to`]
+/// requiring the target to exist. When `None`, delegates to [`validate_path`]
+/// and enriches missing-path errors with the base directory tried while
+/// preserving the `"path not found"` prefix so [`path_error_subtype`] still
+/// classifies them as `"path_not_found"`.
+pub(crate) fn resolve_analyze_path(
+    path: &str,
+    working_dir: Option<&str>,
+) -> Result<std::path::PathBuf, ErrorData> {
+    if let Some(wd) = working_dir {
+        validate_path_relative_to(path, true, std::path::Path::new(wd))
+    } else {
+        validate_path(path, true).map_err(|mut err| {
+            if err.message.starts_with("path not found") {
+                let base_dir = canonical_cwd()
+                    .ok()
+                    .or_else(|| std::env::current_dir().ok());
+                if let Some(base) = base_dir {
+                    err.message = format!(
+                        "{} (tried base directory: {}); pass working_dir if the file is outside server CWD",
+                        err.message,
+                        base.display()
+                    )
+                    .into();
+                }
+            }
+            err
+        })
+    }
+}
+
 /// Stable telemetry subtype for a path-validation `invalid_params` error,
 /// classified by the error's message. Messages are crate-internal constants
 /// (see `validate_path` / `validate_parent_in_root` above); the unit test in
@@ -417,5 +450,32 @@ mod tests {
             // Act + Assert
             assert_eq!(path_error_subtype(&error), expected);
         }
+    }
+
+    #[test]
+    fn resolve_analyze_path_unset_working_dir_missing_path_preserves_subtype() {
+        // Arrange: a relative path that does not exist in server CWD
+        let expected_base = canonical_cwd()
+            .ok()
+            .or_else(|| std::env::current_dir().ok())
+            .expect("should determine current working directory");
+        let expected_base_str = expected_base.display().to_string();
+
+        // Act
+        let err = resolve_analyze_path("nonexistent_resolve_analyze_path_test.rs", None)
+            .expect_err("missing path should return error");
+
+        // Assert: subtype stays path_not_found and tried base dir is included
+        assert_eq!(path_error_subtype(&err), "path_not_found");
+        assert!(
+            err.message.starts_with("path not found"),
+            "message must preserve 'path not found' prefix: {}",
+            err.message
+        );
+        assert!(
+            err.message.contains(&expected_base_str),
+            "message must include tried base directory '{expected_base_str}': {}",
+            err.message
+        );
     }
 }
