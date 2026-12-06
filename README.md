@@ -125,6 +125,8 @@ extensions:
     timeout: 300
 ```
 
+Clients may also declare their working directory on each `tools/call` request via `_meta["agent-working-dir"]` (an absolute path that must exist and be a directory). When the explicit `working_dir` parameter is unset, that directory is used as the base for relative paths, with precedence explicit `working_dir` > `_meta` key > the server process directory. Invalid values (relative, missing, not a directory, or non-string) are silently ignored and the server process directory is used instead.
+
 ## Tools
 
 All optional parameters may be omitted. `analyze_directory`, `analyze_file`, and `analyze_module` accept `summary` (compact output, auto-triggers above 50K chars) and `cursor` (pagination token). Page size is server-owned; there is no client `page_size` parameter (passing one returns INVALID_PARAMS).

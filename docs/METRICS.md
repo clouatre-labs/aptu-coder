@@ -64,6 +64,7 @@ Each line in the JSONL file is one JSON object:
 | `impl_only` | `bool` | Historical: `impl_only=true` on the removed `analyze_symbol` tool. No longer emitted. Omitted from JSONL when `false`. |
 | `stdin_provided` | `bool` | `true` when the `stdin` parameter was supplied to `exec_command` (presence-only; content is never recorded). Omitted from JSONL when `false`. |
 | `working_dir_used` | `bool` | `true` when the `working_dir` parameter was supplied to `analyze_file`, `analyze_module`, `exec_command`, `edit_overwrite`, or `edit_replace`. Omitted from JSONL when `false`. |
+| `client_cwd_used` | `bool` | `true` when the request `_meta["agent-working-dir"]` key was used as the base for relative paths because `working_dir` was unset. Populated by `analyze_file`, `analyze_module`, `analyze_directory`, `exec_command`, `edit_overwrite`, and `edit_replace`. Omitted from JSONL when `false`. |
 | `l1_eviction_count` | `u64 \| null` | Historical: number of L1 in-memory LRU evictions of the removed call-graph cache at metric-emission time. No longer emitted. Omitted from JSONL when `null`. |
 | `l2_entry_count` | `u64 \| null` | Historical: approximate number of entries tracked in the removed call-graph L2 disk cache at metric-emission time. No longer emitted. Omitted from JSONL when `null`. |
 | `l2_size_bytes` | `u64 \| null` | Historical: approximate compressed size in bytes of the removed call-graph L2 disk cache at metric-emission time. No longer emitted. Omitted from JSONL when `null`. |
@@ -230,6 +231,7 @@ The following fields are optional (marked with `#[serde(default)]` in the Rust s
 | `impl_only` | `false` (omitted when false; `true` only when `impl_only=true` was set) |
 | `stdin_provided` | `false` (omitted when false; `true` only when `stdin` was supplied to `exec_command`) |
 | `working_dir_used` | `false` (omitted when false; `true` only when `working_dir` was supplied) |
+| `client_cwd_used` | `false` (omitted when false; `true` only when the `_meta["agent-working-dir"]` key was used as the path base) |
 | `l1_eviction_count` | `null` (omitted when null; historical `analyze_symbol` field, no longer emitted) |
 | `l2_entry_count` | `null` (omitted when null; historical `analyze_symbol` field, no longer emitted) |
 | `l2_size_bytes` | `null` (omitted when null; historical `analyze_symbol` field, no longer emitted) |

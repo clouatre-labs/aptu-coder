@@ -82,6 +82,10 @@ pub(crate) struct EditHandlerContext<'a> {
     pub(crate) metrics_tx: &'a crate::metrics::MetricsSender,
     pub(crate) edit_failure_counts: &'a Arc<Mutex<HashMap<(String, String), u8>>>,
     pub(crate) file_edit_locks: &'a FileEditLockRegistry,
+    /// Client-declared working directory from the request `_meta`
+    /// (see `validation::client_declared_cwd`); used as the path base when
+    /// the `working_dir` parameter is unset.
+    pub(crate) client_cwd: Option<PathBuf>,
 }
 
 /// Shared handler context passed to extracted `analyze_directory` free functions.
@@ -106,6 +110,8 @@ pub(crate) struct DirectoryHandlerCall {
     pub(crate) param_path: String,
     pub(crate) max_depth_val: Option<u32>,
     pub(crate) ct: tokio_util::sync::CancellationToken,
+    /// Whether the client-declared `_meta` working directory was used as the path base.
+    pub(crate) client_cwd_used: bool,
 }
 
 /// Shared handler context passed to extracted `analyze_file` free functions.
