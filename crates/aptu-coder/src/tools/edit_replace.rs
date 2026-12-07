@@ -14,7 +14,7 @@ use tracing::instrument;
 use crate::EditReplaceOutputMetadata;
 use crate::tools::EditHandlerContext;
 use crate::tools::common::{err_to_tool_result, error_meta, no_cache_meta};
-use crate::validation::{canonical_cwd, validate_path_relative_to};
+use crate::validation::{canonical_cwd, validate_path_relative_to, with_base_dir_hint};
 
 /// Number of consecutive not_found or ambiguous edit_replace failures on the same
 /// (session_id, canonical_path) pair before returning a stale-context directive error.
@@ -83,6 +83,7 @@ impl StaleContextGuard {
 fn resolve_edit_path(
     path: &str,
     working_dir: Option<&str>,
+    client_cwd: Option<&std::path::Path>,
     span: &tracing::Span,
 ) -> Result<PathBuf, (CallToolResult, &'static str)> {
     let resolved = if let Some(wd) = working_dir {
@@ -96,7 +97,15 @@ fn resolve_edit_path(
             }
         }
     } else {
-        match canonical_cwd().and_then(|cwd| validate_path_relative_to(path, true, &cwd)) {
+        let resolved = match client_cwd {
+            Some(cwd) => {
+                validate_path_relative_to(path, true, cwd).map_err(|e| with_base_dir_hint(e, cwd))
+            }
+            None => canonical_cwd().and_then(|cwd| {
+                validate_path_relative_to(path, true, &cwd).map_err(|e| with_base_dir_hint(e, &cwd))
+            }),
+        };
+        match resolved {
             Ok(p) => p,
             Err(e) => {
                 span.record("error", true);
@@ -111,6 +120,7 @@ fn resolve_edit_path(
 }
 
 /// Sends an error metric for the `edit_replace` tool.
+#[allow(clippy::too_many_arguments)]
 fn send_replace_error_metric(
     ctx: &EditHandlerContext<'_>,
     t_start: std::time::Instant,
@@ -118,6 +128,7 @@ fn send_replace_error_metric(
     error_type: &str,
     error_subtype: Option<&'static str>,
     working_dir_used: bool,
+    client_cwd_used: bool,
     edit_count: usize,
 ) {
     let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
@@ -129,6 +140,7 @@ fn send_replace_error_metric(
             .session_id(ctx.sid.clone())
             .seq(Some(ctx.seq))
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .edit_count(edit_count)
             .build(),
     );
@@ -204,6 +216,7 @@ fn stale_context_trip_result(
     dur: u64,
     param_path: &str,
     working_dir_used: bool,
+    client_cwd_used: bool,
     edit_count: usize,
 ) -> CallToolResult {
     ctx.metrics_tx.send(
@@ -214,6 +227,7 @@ fn stale_context_trip_result(
             .session_id(ctx.sid.clone())
             .seq(Some(ctx.seq))
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .edit_count(edit_count)
             .build(),
     );
@@ -243,6 +257,7 @@ fn handle_edit_error(
     guard: &mut StaleContextGuard,
     ctx: &EditHandlerContext<'_>,
     working_dir_used: bool,
+    client_cwd_used: bool,
     edit_count: usize,
 ) -> CallToolResult {
     span.record("error", true);
@@ -261,6 +276,7 @@ fn handle_edit_error(
                     dur,
                     param_path,
                     working_dir_used,
+                    client_cwd_used,
                     edit_count,
                 );
             }
@@ -272,6 +288,7 @@ fn handle_edit_error(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .edit_count(edit_count)
                     .build(),
             );
@@ -303,6 +320,7 @@ fn handle_edit_error(
                     dur,
                     param_path,
                     working_dir_used,
+                    client_cwd_used,
                     edit_count,
                 );
             }
@@ -314,6 +332,7 @@ fn handle_edit_error(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .edit_count(edit_count)
                     .build(),
             );
@@ -348,6 +367,7 @@ fn handle_edit_error(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .edit_count(edit_count)
                     .build(),
             );
@@ -371,6 +391,7 @@ fn handle_edit_error(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .edit_count(edit_count)
                     .build(),
             );
@@ -398,6 +419,7 @@ fn handle_edit_error(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .edit_count(edit_count)
                     .build(),
             );
@@ -436,6 +458,7 @@ fn handle_edit_error(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .edit_count(edit_count)
                     .build(),
             );
@@ -466,6 +489,7 @@ fn handle_edit_error(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .edit_count(edit_count)
                     .build(),
             );
@@ -524,9 +548,15 @@ pub(crate) async fn edit_replace(
 
     let param_path = params.path.clone();
     let working_dir_used = params.working_dir.is_some();
+    let client_cwd_used = params.working_dir.is_none() && ctx.client_cwd.is_some();
     // Batch calls carry edits[].len(); the single-edit form counts as 1.
     let edit_count = params.edits.as_ref().map_or(1, Vec::len);
-    let resolved_path = match resolve_edit_path(&param_path, params.working_dir.as_deref(), span) {
+    let resolved_path = match resolve_edit_path(
+        &param_path,
+        params.working_dir.as_deref(),
+        ctx.client_cwd.as_deref(),
+        span,
+    ) {
         Ok(p) => p,
         Err((result, subtype)) => {
             send_replace_error_metric(
@@ -536,6 +566,7 @@ pub(crate) async fn edit_replace(
                 "invalid_params",
                 Some(subtype),
                 working_dir_used,
+                client_cwd_used,
                 edit_count,
             );
             return Ok(result);
@@ -582,6 +613,7 @@ pub(crate) async fn edit_replace(
             &mut guard,
             &ctx,
             working_dir_used,
+            client_cwd_used,
             edit_count,
         ));
     }
@@ -637,6 +669,7 @@ pub(crate) async fn edit_replace(
                     dur,
                     &param_path,
                     working_dir_used,
+                    client_cwd_used,
                     edit_count,
                 ));
             }
@@ -649,6 +682,7 @@ pub(crate) async fn edit_replace(
                 &mut guard,
                 &ctx,
                 working_dir_used,
+                client_cwd_used,
                 edit_count,
             ));
         }
@@ -662,6 +696,7 @@ pub(crate) async fn edit_replace(
                 "internal_error",
                 Some("unexpected"),
                 working_dir_used,
+                client_cwd_used,
                 edit_count,
             );
             return Ok(err_to_tool_result(ErrorData::new(
@@ -716,6 +751,7 @@ pub(crate) async fn edit_replace(
             .session_id(ctx.sid)
             .seq(Some(ctx.seq))
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .edit_count(edit_count)
             .build(),
     );
@@ -814,8 +850,8 @@ mod tests {
 
         let span = tracing::Span::none();
         let wd = dir.path().to_str().unwrap();
-        let resolved_target = resolve_edit_path("file.txt", Some(wd), &span).unwrap();
-        let resolved_link = resolve_edit_path("link.txt", Some(wd), &span).unwrap();
+        let resolved_target = resolve_edit_path("file.txt", Some(wd), None, &span).unwrap();
+        let resolved_link = resolve_edit_path("link.txt", Some(wd), None, &span).unwrap();
         // Both paths canonicalize to the same target.
         assert_eq!(resolved_target, resolved_link);
 
@@ -893,6 +929,7 @@ mod error_subtype_tests {
             metrics_tx: tx,
             edit_failure_counts: counts,
             file_edit_locks: locks,
+            client_cwd: None,
         }
     }
 

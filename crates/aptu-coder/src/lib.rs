@@ -441,12 +441,18 @@ impl CodeAnalyzer {
         let (seq, sid) = self
             .begin_tool_call("analyze_directory", &context.meta)
             .await;
+        let client_cwd = validation::client_declared_cwd(Some(&context.meta));
+        let client_cwd_used = client_cwd.is_some();
         let span = tracing::Span::current();
         span.record("gen_ai.system", "mcp");
         span.record("gen_ai.operation.name", "execute_tool");
         span.record("gen_ai.tool.name", "analyze_directory");
         span.record("path", &params.path);
-        let _validated_path = match validate_path(&params.path, true) {
+        let resolved = match client_cwd.as_deref() {
+            Some(cwd) => validation::validate_path_relative_to(&params.path, true, cwd),
+            None => validate_path(&params.path, true),
+        };
+        let _validated_path = match resolved {
             Ok(p) => p,
             Err(e) => {
                 span.record("error", true);
@@ -481,6 +487,7 @@ impl CodeAnalyzer {
                 param_path,
                 max_depth_val,
                 ct,
+                client_cwd_used,
             },
             &span,
         )
@@ -508,13 +515,18 @@ impl CodeAnalyzer {
         let params = params.0;
         let t_start = std::time::Instant::now();
         let (seq, sid) = self.begin_tool_call("analyze_file", &context.meta).await;
+        let client_cwd = validation::client_declared_cwd(Some(&context.meta));
+        let client_cwd_used = params.working_dir.is_none() && client_cwd.is_some();
         let span = tracing::Span::current();
         span.record("gen_ai.system", "mcp");
         span.record("gen_ai.operation.name", "execute_tool");
         span.record("gen_ai.tool.name", "analyze_file");
         span.record("path", &params.path);
-        let resolved_path = match resolve_analyze_path(&params.path, params.working_dir.as_deref())
-        {
+        let resolved_path = match resolve_analyze_path(
+            &params.path,
+            params.working_dir.as_deref(),
+            client_cwd.as_deref(),
+        ) {
             Ok(p) => p,
             Err(e) => {
                 span.record("error", true);
@@ -543,6 +555,7 @@ impl CodeAnalyzer {
             seq,
             sid,
             t_start,
+            client_cwd_used,
             &span,
         )
         .await
@@ -569,13 +582,18 @@ impl CodeAnalyzer {
         let params = params.0;
         let t_start = std::time::Instant::now();
         let (seq, sid) = self.begin_tool_call("analyze_module", &context.meta).await;
+        let client_cwd = validation::client_declared_cwd(Some(&context.meta));
+        let client_cwd_used = params.working_dir.is_none() && client_cwd.is_some();
         let span = tracing::Span::current();
         span.record("gen_ai.system", "mcp");
         span.record("gen_ai.operation.name", "execute_tool");
         span.record("gen_ai.tool.name", "analyze_module");
         span.record("path", &params.path);
-        let resolved_path = match resolve_analyze_path(&params.path, params.working_dir.as_deref())
-        {
+        let resolved_path = match resolve_analyze_path(
+            &params.path,
+            params.working_dir.as_deref(),
+            client_cwd.as_deref(),
+        ) {
             Ok(p) => p,
             Err(e) => {
                 span.record("error", true);
@@ -605,6 +623,7 @@ impl CodeAnalyzer {
             param_path,
             &span,
             t_start,
+            client_cwd_used,
         )
         .await
     }
@@ -630,6 +649,7 @@ impl CodeAnalyzer {
         let params = params.0;
         let t_start = std::time::Instant::now();
         let (seq, sid) = self.begin_tool_call("edit_overwrite", &context.meta).await;
+        let client_cwd = validation::client_declared_cwd(Some(&context.meta));
         let span = tracing::Span::current();
         span.record("gen_ai.system", "mcp");
         span.record("gen_ai.operation.name", "execute_tool");
@@ -642,6 +662,7 @@ impl CodeAnalyzer {
                 metrics_tx: &self.metrics_tx,
                 edit_failure_counts: &self.edit_failure_counts,
                 file_edit_locks: &self.file_edit_locks,
+                client_cwd,
             },
             &span,
             t_start,
@@ -671,6 +692,7 @@ impl CodeAnalyzer {
         let params = params.0;
         let t_start = std::time::Instant::now();
         let (seq, sid) = self.begin_tool_call("edit_replace", &context.meta).await;
+        let client_cwd = validation::client_declared_cwd(Some(&context.meta));
         let span = tracing::Span::current();
         span.record("gen_ai.system", "mcp");
         span.record("gen_ai.operation.name", "execute_tool");
@@ -683,6 +705,7 @@ impl CodeAnalyzer {
                 metrics_tx: &self.metrics_tx,
                 edit_failure_counts: &self.edit_failure_counts,
                 file_edit_locks: &self.file_edit_locks,
+                client_cwd,
             },
             &span,
             t_start,

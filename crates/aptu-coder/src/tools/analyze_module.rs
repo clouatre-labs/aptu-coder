@@ -42,6 +42,7 @@ pub(crate) async fn analyze_module_handler(
     param_path: String,
     span: &tracing::Span,
     t_start: std::time::Instant,
+    client_cwd_used: bool,
 ) -> Result<CallToolResult, ErrorData> {
     let sid = ctx.sid.clone();
     let seq = ctx.seq;
@@ -63,6 +64,7 @@ pub(crate) async fn analyze_module_handler(
                 .session_id(sid.clone())
                 .seq(Some(seq))
                 .working_dir_used(working_dir_used)
+                .client_cwd_used(client_cwd_used)
                 .build(),
         );
         return Ok(err_to_tool_result(ErrorData::new(
@@ -97,6 +99,7 @@ pub(crate) async fn analyze_module_handler(
                     .file_ext(crate::metrics::path_file_ext(&param_path))
                     .language(crate::metrics::path_language(&param_path))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .build(),
             );
             return Ok(err_to_tool_result(ErrorData::new(
@@ -154,6 +157,7 @@ pub(crate) async fn analyze_module_handler(
                             .file_ext(crate::metrics::path_file_ext(&param_path))
                             .language(crate::metrics::path_language(&param_path))
                             .working_dir_used(working_dir_used)
+                            .client_cwd_used(client_cwd_used)
                             .build(),
                     );
                     return {
@@ -188,6 +192,7 @@ pub(crate) async fn analyze_module_handler(
                         .file_ext(crate::metrics::path_file_ext(&param_path))
                         .language(crate::metrics::path_language(&param_path))
                         .working_dir_used(working_dir_used)
+                        .client_cwd_used(client_cwd_used)
                         .build(),
                 );
                 return Ok(err_to_tool_result(error_data));
@@ -252,6 +257,7 @@ pub(crate) async fn analyze_module_handler(
             .file_ext(crate::metrics::path_file_ext(&param_path))
             .language(crate::metrics::path_language(&param_path))
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
     Ok(result)

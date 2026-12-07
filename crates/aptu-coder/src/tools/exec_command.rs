@@ -84,6 +84,7 @@ pub(crate) struct ExecContext {
 #[allow(clippy::result_large_err)]
 fn validate_working_dir_phase(
     params: &ExecCommandParams,
+    client_cwd: Option<&std::path::Path>,
     span: &tracing::Span,
 ) -> Result<(String, Option<std::path::PathBuf>), (CallToolResult, ExecCommandErrorSubtype)> {
     // Validate working_dir if provided -- existence + is_dir only, no CWD confinement.
@@ -121,7 +122,9 @@ fn validate_working_dir_phase(
             }
         }
     } else {
-        None
+        // No explicit working_dir: fall back to the client-declared directory from
+        // the request `_meta` (already validated by `client_declared_cwd`).
+        client_cwd.map(std::path::Path::to_path_buf)
     };
 
     // Strip leading "cd <path> &&" prefix from command only when provably redundant.
@@ -405,6 +408,7 @@ fn send_invalid_params_metric(
     param_path: &Option<String>,
     stdin_provided: bool,
     working_dir_used: bool,
+    client_cwd_used: bool,
     sid: Option<String>,
     seq: u32,
     t_start: std::time::Instant,
@@ -422,6 +426,7 @@ fn send_invalid_params_metric(
             .output_truncated(Some(false))
             .stdin_provided(stdin_provided)
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
 }
@@ -434,6 +439,7 @@ fn send_timeout_metric(
     param_path: &Option<String>,
     stdin_provided: bool,
     working_dir_used: bool,
+    client_cwd_used: bool,
     sid: Option<String>,
     seq: u32,
     t_start: std::time::Instant,
@@ -452,6 +458,7 @@ fn send_timeout_metric(
             .output_truncated(Some(false))
             .stdin_provided(stdin_provided)
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
 }
@@ -512,28 +519,32 @@ pub(crate) async fn exec_command_impl(
 
     let param_path = params.working_dir.clone();
     let working_dir_used = params.working_dir.is_some();
+    let client_cwd = crate::validation::client_declared_cwd(Some(&context.meta));
+    let client_cwd_used = params.working_dir.is_none() && client_cwd.is_some();
     let stdin_provided = params.stdin.is_some();
 
     // Phase 1: Validate working_dir and resolve cd-prefix
-    let (command, working_dir_path) = match validate_working_dir_phase(&params, &span) {
-        Ok((cmd, wd)) => {
-            span.record("command", &cmd);
-            (cmd, wd)
-        }
-        Err((result, subtype)) => {
-            send_invalid_params_metric(
-                &metrics_tx,
-                &subtype,
-                &param_path,
-                stdin_provided,
-                working_dir_used,
-                sid,
-                seq,
-                t_start,
-            );
-            return Ok(result);
-        }
-    };
+    let (command, working_dir_path) =
+        match validate_working_dir_phase(&params, client_cwd.as_deref(), &span) {
+            Ok((cmd, wd)) => {
+                span.record("command", &cmd);
+                (cmd, wd)
+            }
+            Err((result, subtype)) => {
+                send_invalid_params_metric(
+                    &metrics_tx,
+                    &subtype,
+                    &param_path,
+                    stdin_provided,
+                    working_dir_used,
+                    client_cwd_used,
+                    sid,
+                    seq,
+                    t_start,
+                );
+                return Ok(result);
+            }
+        };
 
     // Phase 2: Validate pre-spawn requirements
     if let Err((result, subtype)) = validate_pre_spawn_phase(&params, &command, &span) {
@@ -543,6 +554,7 @@ pub(crate) async fn exec_command_impl(
             &param_path,
             stdin_provided,
             working_dir_used,
+            client_cwd_used,
             sid,
             seq,
             t_start,
@@ -572,6 +584,7 @@ pub(crate) async fn exec_command_impl(
                     &param_path,
                     stdin_provided,
                     working_dir_used,
+                    client_cwd_used,
                     sid,
                     seq,
                     t_start,
@@ -691,6 +704,7 @@ pub(crate) async fn exec_command_impl(
                     .output_truncated(Some(output_truncated))
                     .stdin_provided(stdin_provided)
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .build(),
             );
             return Ok(err_to_tool_result(e));
@@ -726,7 +740,8 @@ pub(crate) async fn exec_command_impl(
         .chars_threshold_breach(text.len() > 30_000)
         .filter_applied(output.filter_applied.clone())
         .stdin_provided(stdin_provided)
-        .working_dir_used(working_dir_used);
+        .working_dir_used(working_dir_used)
+        .client_cwd_used(client_cwd_used);
     // Emit approximate raw byte counts only when output_truncated is true and the
     // truncation was not caused by a timeout or drain-abort. output_truncated covers
     // both byte-budget overflow and drain-timeout cases; the drain-abort path forces
@@ -778,7 +793,7 @@ mod tests {
         let span = tracing::Span::none();
 
         // Act
-        let result = validate_working_dir_phase(&params, &span);
+        let result = validate_working_dir_phase(&params, None, &span);
 
         // Assert
         match result {
@@ -802,7 +817,7 @@ mod tests {
         let span = tracing::Span::none();
 
         // Act
-        let result = validate_working_dir_phase(&params, &span);
+        let result = validate_working_dir_phase(&params, None, &span);
 
         // Assert
         match result {
@@ -1011,6 +1026,7 @@ mod error_subtype_tests {
             &Some("src/lib.rs".to_string()),
             false,
             true,
+            false,
             Some("test-session".to_string()),
             1,
             std::time::Instant::now(),

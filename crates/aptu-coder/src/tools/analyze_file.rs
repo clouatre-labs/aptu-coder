@@ -198,6 +198,7 @@ fn emit_validation_error(
     cursor: Option<&str>,
     error_type: &str,
     error_subtype: Option<&'static str>,
+    client_cwd_used: bool,
 ) {
     let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
     ctx.metrics_tx.send(
@@ -213,6 +214,7 @@ fn emit_validation_error(
             .summary_mode(params.output_control.summary.unwrap_or(false))
             .is_paginated(cursor.is_some())
             .working_dir_used(params.working_dir.is_some())
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
 }
@@ -221,6 +223,7 @@ fn emit_validation_error(
 ///
 /// Called by the thin shim in `lib.rs` after parameter extraction and metric
 /// emission. Applies summary/pagination logic and builds the `CallToolResult`.
+#[allow(clippy::too_many_arguments)]
 #[instrument(skip(ctx, params, span))]
 pub(crate) async fn analyze_file_handler(
     ctx: &AnalyzeFileContext,
@@ -229,6 +232,7 @@ pub(crate) async fn analyze_file_handler(
     seq: u32,
     sid: Option<String>,
     t_start: std::time::Instant,
+    client_cwd_used: bool,
     span: &tracing::Span,
 ) -> Result<CallToolResult, ErrorData> {
     let cursor = normalize_cursor(params.pagination.cursor.as_deref());
@@ -247,6 +251,7 @@ pub(crate) async fn analyze_file_handler(
             cursor,
             "invalid_params",
             Some(subtypes::PATH_IS_DIRECTORY),
+            client_cwd_used,
         );
         return Ok(err_to_tool_result(ErrorData::new(
             rmcp::model::ErrorCode::INVALID_PARAMS,
@@ -274,6 +279,7 @@ pub(crate) async fn analyze_file_handler(
             cursor,
             "invalid_params",
             Some(subtypes::SUMMARY_CURSOR_CONFLICT),
+            client_cwd_used,
         );
         return Ok(err_to_tool_result(ErrorData::new(
             rmcp::model::ErrorCode::INVALID_PARAMS,
@@ -311,6 +317,7 @@ pub(crate) async fn analyze_file_handler(
                         .summary_mode(params.output_control.summary.unwrap_or(false))
                         .is_paginated(cursor.is_some())
                         .working_dir_used(working_dir_used)
+                        .client_cwd_used(client_cwd_used)
                         .build(),
                 );
                 return Ok(err_to_tool_result(e));
@@ -351,6 +358,7 @@ pub(crate) async fn analyze_file_handler(
             cursor,
             "invalid_params",
             Some(subtypes::OUTPUT_TOO_LARGE),
+            client_cwd_used,
         );
         return Ok(err_to_tool_result(ErrorData::new(
             rmcp::model::ErrorCode::INVALID_PARAMS,
@@ -383,6 +391,7 @@ pub(crate) async fn analyze_file_handler(
                     cursor,
                     error_type,
                     subtype,
+                    client_cwd_used,
                 );
             });
         }
@@ -421,6 +430,7 @@ pub(crate) async fn analyze_file_handler(
                             cursor,
                             error_type,
                             None,
+                            client_cwd_used,
                         );
                     },
                 );
@@ -486,6 +496,7 @@ pub(crate) async fn analyze_file_handler(
             .summary_mode(use_summary)
             .is_paginated(cursor.is_some())
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
     Ok(result)
@@ -537,6 +548,7 @@ mod tests {
             None,
             "internal_error",
             None,
+            false,
         );
 
         // Assert
@@ -590,6 +602,7 @@ mod tests {
             0,
             None,
             std::time::Instant::now(),
+            false,
             &tracing::Span::none(),
         )
         .await
@@ -615,6 +628,7 @@ mod tests {
             0,
             None,
             std::time::Instant::now(),
+            false,
             &tracing::Span::none(),
         )
         .await

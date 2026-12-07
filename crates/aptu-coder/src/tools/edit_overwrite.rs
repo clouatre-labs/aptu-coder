@@ -10,7 +10,9 @@ use tracing::instrument;
 
 use crate::tools::EditHandlerContext;
 use crate::tools::common::{err_to_tool_result, error_meta, no_cache_meta};
-use crate::validation::{canonical_cwd, path_error_subtype, validate_path_relative_to};
+use crate::validation::{
+    canonical_cwd, path_error_subtype, validate_path_relative_to, with_base_dir_hint,
+};
 
 #[instrument(skip(params, ctx, span, t_start), fields(path = %params.path))]
 pub(crate) async fn edit_overwrite(
@@ -23,6 +25,7 @@ pub(crate) async fn edit_overwrite(
     span.record("path", &params.path);
 
     let working_dir_used = params.working_dir.is_some();
+    let client_cwd_used = params.working_dir.is_none() && ctx.client_cwd.is_some();
 
     let resolved_path: std::path::PathBuf = if let Some(ref wd) = params.working_dir {
         match validate_path_relative_to(&params.path, false, std::path::Path::new(wd)) {
@@ -39,14 +42,21 @@ pub(crate) async fn edit_overwrite(
                         .session_id(ctx.sid.clone())
                         .seq(Some(ctx.seq))
                         .working_dir_used(working_dir_used)
+                        .client_cwd_used(client_cwd_used)
                         .build(),
                 );
                 return Ok(err_to_tool_result(e));
             }
         }
     } else {
-        let resolved =
-            canonical_cwd().and_then(|cwd| validate_path_relative_to(&params.path, false, &cwd));
+        let resolved = match ctx.client_cwd.as_deref() {
+            Some(cwd) => validate_path_relative_to(&params.path, false, cwd)
+                .map_err(|e| with_base_dir_hint(e, cwd)),
+            None => canonical_cwd().and_then(|cwd| {
+                validate_path_relative_to(&params.path, false, &cwd)
+                    .map_err(|e| with_base_dir_hint(e, &cwd))
+            }),
+        };
         match resolved {
             Ok(p) => p,
             Err(e) => {
@@ -61,6 +71,7 @@ pub(crate) async fn edit_overwrite(
                         .session_id(ctx.sid.clone())
                         .seq(Some(ctx.seq))
                         .working_dir_used(working_dir_used)
+                        .client_cwd_used(client_cwd_used)
                         .build(),
                 );
                 return Ok(err_to_tool_result(e));
@@ -85,6 +96,7 @@ pub(crate) async fn edit_overwrite(
                 .session_id(ctx.sid.clone())
                 .seq(Some(ctx.seq))
                 .working_dir_used(working_dir_used)
+                .client_cwd_used(client_cwd_used)
                 .build(),
         );
         return Ok(err_to_tool_result(ErrorData::new(
@@ -117,6 +129,7 @@ pub(crate) async fn edit_overwrite(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .build(),
             );
             return Ok(err_to_tool_result(ErrorData::new(
@@ -141,6 +154,7 @@ pub(crate) async fn edit_overwrite(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .build(),
             );
             return Ok(err_to_tool_result(ErrorData::new(
@@ -175,6 +189,7 @@ pub(crate) async fn edit_overwrite(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .build(),
             );
             return Ok(err_to_tool_result(ErrorData::new(
@@ -199,6 +214,7 @@ pub(crate) async fn edit_overwrite(
                     .session_id(ctx.sid.clone())
                     .seq(Some(ctx.seq))
                     .working_dir_used(working_dir_used)
+                    .client_cwd_used(client_cwd_used)
                     .build(),
             );
             return Ok(err_to_tool_result(ErrorData::new(
@@ -236,6 +252,7 @@ pub(crate) async fn edit_overwrite(
             .session_id(ctx.sid)
             .seq(Some(ctx.seq))
             .working_dir_used(working_dir_used)
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
     Ok(result)
@@ -265,6 +282,7 @@ mod error_subtype_tests {
             metrics_tx: &metrics_tx,
             edit_failure_counts: &counts,
             file_edit_locks: &locks,
+            client_cwd: None,
         };
         let params: EditOverwriteParams = serde_json::from_value(serde_json::json!({
             "path": dir.path().to_str().unwrap(),

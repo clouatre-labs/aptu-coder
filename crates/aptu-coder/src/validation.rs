@@ -189,6 +189,32 @@ pub(crate) fn io_error_to_path_error(
     ErrorData::new(rmcp::model::ErrorCode::INVALID_PARAMS, msg, Some(meta))
 }
 
+/// `_meta` key by which an MCP client declares its current working directory.
+const CLIENT_CWD_META_KEY: &str = "agent-working-dir";
+
+/// Returns the client-declared working directory from the request `_meta`, if any.
+///
+/// The value must be a non-empty, absolute path to an existing directory; anything
+/// else (absent key, non-string, relative, missing, or not a directory) yields `None`
+/// so callers fall back to the process CWD. An invalid value never produces an error.
+pub(crate) fn client_declared_cwd(
+    meta: Option<&rmcp::model::RequestMetaObject>,
+) -> Option<std::path::PathBuf> {
+    let raw = meta?.0.get(CLIENT_CWD_META_KEY)?.as_str()?;
+    if raw.is_empty() {
+        return None;
+    }
+    let path = std::path::Path::new(raw);
+    if !path.is_absolute() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(path).ok()?;
+    if !canonical.is_dir() {
+        return None;
+    }
+    Some(canonical)
+}
+
 /// Returns the canonicalized current working directory, or an `ErrorData` if it is
 /// inaccessible.  Used by edit tools when no `working_dir` parameter is supplied so
 /// they resolve paths the same way `validate_path_relative_to` does -- without a
@@ -306,16 +332,38 @@ pub(crate) fn validate_path_relative_to(
 /// Resolves a target path for `analyze_file` and `analyze_module`.
 ///
 /// When `working_dir` is `Some`, delegates to [`validate_path_relative_to`]
-/// requiring the target to exist. When `None`, delegates to [`validate_path`]
-/// and enriches missing-path errors with the base directory tried while
-/// preserving the `"path not found"` prefix so [`path_error_subtype`] still
+/// requiring the target to exist. When `None`, resolves against `client_cwd`
+/// Appends the base directory tried and the `working_dir` hint to a
+/// `path not found` error from an unset-`working_dir` resolution. The
+/// `"path not found"` prefix is preserved so [`path_error_subtype`] still
+/// classifies the message as `"path_not_found"`; any other message passes
+/// through unchanged.
+pub(crate) fn with_base_dir_hint(mut err: ErrorData, base: &std::path::Path) -> ErrorData {
+    if err.message.starts_with("path not found") {
+        err.message = format!(
+            "{} (tried base directory: {}); pass working_dir or an absolute path",
+            err.message,
+            base.display()
+        )
+        .into();
+    }
+    err
+}
+
+/// (from the request `_meta`, see [`client_declared_cwd`]) when available, else
+/// delegates to [`validate_path`]. In both unset-`working_dir` branches,
+/// missing-path errors are enriched with the base directory tried and a hint
+/// while preserving the `"path not found"` prefix so [`path_error_subtype`] still
 /// classifies them as `"path_not_found"`.
 pub(crate) fn resolve_analyze_path(
     path: &str,
     working_dir: Option<&str>,
+    client_cwd: Option<&std::path::Path>,
 ) -> Result<std::path::PathBuf, ErrorData> {
     if let Some(wd) = working_dir {
         validate_path_relative_to(path, true, std::path::Path::new(wd))
+    } else if let Some(cwd) = client_cwd {
+        validate_path_relative_to(path, true, cwd).map_err(|err| with_base_dir_hint(err, cwd))
     } else {
         validate_path(path, true).map_err(|mut err| {
             if err.message.starts_with("path not found") {
@@ -323,12 +371,7 @@ pub(crate) fn resolve_analyze_path(
                     .ok()
                     .or_else(|| std::env::current_dir().ok());
                 if let Some(base) = base_dir {
-                    err.message = format!(
-                        "{} (tried base directory: {}); pass working_dir if the file is outside server CWD",
-                        err.message,
-                        base.display()
-                    )
-                    .into();
+                    err = with_base_dir_hint(err, &base);
                 }
             }
             err
@@ -462,7 +505,7 @@ mod tests {
         let expected_base_str = expected_base.display().to_string();
 
         // Act
-        let err = resolve_analyze_path("nonexistent_resolve_analyze_path_test.rs", None)
+        let err = resolve_analyze_path("nonexistent_resolve_analyze_path_test.rs", None, None)
             .expect_err("missing path should return error");
 
         // Assert: subtype stays path_not_found and tried base dir is included
@@ -475,6 +518,108 @@ mod tests {
         assert!(
             err.message.contains(&expected_base_str),
             "message must include tried base directory '{expected_base_str}': {}",
+            err.message
+        );
+        assert!(
+            err.message.contains("pass working_dir or an absolute path"),
+            "message must include the working_dir hint: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn with_base_dir_hint_leaves_other_messages_unchanged() {
+        // Arrange: a non-`path not found` error
+        let err = ErrorData::new(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "current working directory is inaccessible".to_string(),
+            None,
+        );
+
+        // Act
+        let out = with_base_dir_hint(err, std::path::Path::new("/tmp"));
+
+        // Assert
+        assert_eq!(out.message, "current working directory is inaccessible");
+    }
+
+    /// Builds a `RequestMetaObject` carrying the given `_meta` value for the
+    /// `agent-working-dir` key.
+    fn meta_with(value: serde_json::Value) -> rmcp::model::RequestMetaObject {
+        let mut obj = rmcp::model::MetaObject::new();
+        obj.insert(CLIENT_CWD_META_KEY.to_string(), value);
+        rmcp::model::RequestMetaObject(obj)
+    }
+
+    #[test]
+    fn client_declared_cwd_returns_canonical_path_for_absolute_existing_dir() {
+        // Arrange
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let meta = meta_with(serde_json::json!(dir.path()));
+
+        // Act
+        let result = client_declared_cwd(Some(&meta));
+
+        // Assert
+        let expected = std::fs::canonicalize(dir.path()).expect("canonical");
+        assert_eq!(result.as_deref(), Some(expected.as_path()));
+    }
+
+    #[test]
+    fn client_declared_cwd_returns_none_for_invalid_or_absent_values() {
+        // Arrange
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, "x").expect("write");
+        let cases: Vec<Option<rmcp::model::RequestMetaObject>> = vec![
+            None,
+            Some(meta_with(serde_json::json!("relative/path"))),
+            Some(meta_with(serde_json::json!(""))),
+            Some(meta_with(serde_json::json!(dir.path().join("missing")))),
+            Some(meta_with(serde_json::json!(file))),
+            Some(meta_with(serde_json::json!(42))),
+        ];
+
+        // Act + Assert
+        for meta in &cases {
+            assert_eq!(
+                client_declared_cwd(meta.as_ref()),
+                None,
+                "expected None for {meta:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_analyze_path_unset_working_dir_uses_client_cwd() {
+        // Arrange: file exists only under the client cwd
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        std::fs::write(dir.path().join("only_here.rs"), "fn main() {}\n").expect("write");
+        let base = std::fs::canonicalize(dir.path()).expect("canonical");
+
+        // Act
+        let result = resolve_analyze_path("only_here.rs", None, Some(base.as_path()));
+
+        // Assert
+        assert_eq!(
+            result.as_deref().ok(),
+            Some(base.join("only_here.rs").as_path())
+        );
+
+        // Act: missing path names the client base directory and the hint
+        let err = resolve_analyze_path("missing.rs", None, Some(base.as_path()))
+            .expect_err("missing path should error");
+
+        // Assert
+        assert_eq!(path_error_subtype(&err), "path_not_found");
+        assert!(
+            err.message.contains(&base.display().to_string()),
+            "{}",
+            err.message
+        );
+        assert!(
+            err.message.contains("pass working_dir or an absolute path"),
+            "{}",
             err.message
         );
     }

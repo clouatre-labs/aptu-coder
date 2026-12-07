@@ -146,6 +146,27 @@ pub async fn call_tool_raw(tool_name: &str, params: serde_json::Value) -> serde_
     .await
 }
 
+/// Call a single `tools/call` request carrying a request-level `_meta` object
+/// (e.g. `{"agent-working-dir": "/abs/path"}`) alongside `name`/`arguments`.
+/// Thin wrapper over `send_raw_request`; `call_tool_raw` is unchanged.
+pub async fn call_tool_raw_with_meta(
+    tool_name: &str,
+    params: serde_json::Value,
+    meta: serde_json::Value,
+) -> serde_json::Value {
+    let analyzer = make_test_analyzer();
+    send_raw_request(
+        analyzer,
+        "tools/call",
+        serde_json::json!({
+            "name": tool_name,
+            "arguments": params,
+            "_meta": meta
+        }),
+    )
+    .await
+}
+
 /// Send a `tools/call` request, then cancel it via `notifications/cancelled`
 /// after `delay`. rmcp drops the tool response for cancelled requests, so the
 /// caller observes the kill via side effects: `check` is polled every 100 ms

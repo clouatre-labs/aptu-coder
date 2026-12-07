@@ -309,6 +309,7 @@ fn emit_validation_error(
     cursor: Option<&str>,
     error_type: &str,
     error_subtype: &'static str,
+    client_cwd_used: bool,
 ) {
     let dur = t_start.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
     ctx.metrics_tx.send(
@@ -320,6 +321,7 @@ fn emit_validation_error(
             .seq(Some(seq))
             .summary_mode(params.output_control.summary.unwrap_or(false))
             .is_paginated(cursor.is_some())
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
 }
@@ -342,6 +344,7 @@ pub(crate) async fn analyze_directory_handler(
         param_path,
         max_depth_val,
         ct,
+        client_cwd_used,
     } = call;
     let cursor = normalize_cursor(params.pagination.cursor.as_deref());
     let (arc_output, dir_cache_hit) = match handle_overview_mode(ctx, &params, ct).await {
@@ -368,6 +371,7 @@ pub(crate) async fn analyze_directory_handler(
                 cursor,
                 error_type,
                 error_subtype,
+                client_cwd_used,
             );
             return Ok(err_to_tool_result(e));
         }
@@ -391,6 +395,7 @@ pub(crate) async fn analyze_directory_handler(
             cursor,
             "invalid_params",
             "summary_cursor_conflict",
+            client_cwd_used,
         );
         return Ok(err_to_tool_result(ErrorData::new(
             rmcp::model::ErrorCode::INVALID_PARAMS,
@@ -438,6 +443,7 @@ pub(crate) async fn analyze_directory_handler(
                     cursor,
                     error_type,
                     "invalid_offset",
+                    client_cwd_used,
                 );
             });
         }
@@ -462,6 +468,7 @@ pub(crate) async fn analyze_directory_handler(
                             cursor,
                             error_type,
                             "unexpected",
+                            client_cwd_used,
                         );
                     },
                 );
@@ -538,6 +545,7 @@ pub(crate) async fn analyze_directory_handler(
             .git_ref_used(params.git_ref.is_some())
             .summary_mode(use_summary)
             .is_paginated(cursor.is_some())
+            .client_cwd_used(client_cwd_used)
             .build(),
     );
     Ok(result)
@@ -627,6 +635,7 @@ mod tests {
             param_path,
             max_depth_val: None,
             ct: tokio_util::sync::CancellationToken::new(),
+            client_cwd_used: false,
         }
     }
 
@@ -679,6 +688,7 @@ mod tests {
             None,
             "internal_error",
             "unexpected",
+            false,
         );
 
         // Assert

@@ -125,6 +125,12 @@ pub struct MetricEvent {
     /// `analyze_module`, `edit_overwrite`, `edit_replace`, and `exec_command`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub working_dir_used: bool,
+    /// Whether the request `_meta["agent-working-dir"]` key was used as the path base
+    /// because `working_dir` was unset. Populated by `analyze_file`,
+    /// `analyze_module`, `analyze_directory`, `edit_overwrite`, `edit_replace`,
+    /// and `exec_command`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client_cwd_used: bool,
     /// L1 cache eviction count at the time of metric emission. Only populated for cache-related metrics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub l1_eviction_count: Option<u64>,
@@ -203,6 +209,7 @@ pub(crate) struct MetricEventBuilder {
     impl_only: bool,
     stdin_provided: bool,
     working_dir_used: bool,
+    client_cwd_used: bool,
     l1_eviction_count: Option<u64>,
     l2_entry_count: Option<u64>,
     l2_size_bytes: Option<u64>,
@@ -345,6 +352,11 @@ impl MetricEventBuilder {
         self
     }
     #[must_use]
+    pub(crate) fn client_cwd_used(mut self, v: bool) -> Self {
+        self.client_cwd_used = v;
+        self
+    }
+    #[must_use]
     pub(crate) fn stdout_bytes_raw(mut self, v: u64) -> Self {
         self.stdout_bytes_raw = Some(v);
         self
@@ -418,6 +430,7 @@ impl MetricEventBuilder {
             impl_only: self.impl_only,
             stdin_provided: self.stdin_provided,
             working_dir_used: self.working_dir_used,
+            client_cwd_used: self.client_cwd_used,
             l1_eviction_count: self.l1_eviction_count,
             l2_entry_count: self.l2_entry_count,
             l2_size_bytes: self.l2_size_bytes,
@@ -934,6 +947,7 @@ mod tests {
             impl_only: false,
             stdin_provided: false,
             working_dir_used: false,
+            client_cwd_used: false,
             l1_eviction_count: None,
             l2_entry_count: None,
             l2_size_bytes: None,
