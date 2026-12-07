@@ -333,6 +333,23 @@ pub(crate) fn validate_path_relative_to(
 ///
 /// When `working_dir` is `Some`, delegates to [`validate_path_relative_to`]
 /// requiring the target to exist. When `None`, resolves against `client_cwd`
+/// Appends the base directory tried and the `working_dir` hint to a
+/// `path not found` error from an unset-`working_dir` resolution. The
+/// `"path not found"` prefix is preserved so [`path_error_subtype`] still
+/// classifies the message as `"path_not_found"`; any other message passes
+/// through unchanged.
+pub(crate) fn with_base_dir_hint(mut err: ErrorData, base: &std::path::Path) -> ErrorData {
+    if err.message.starts_with("path not found") {
+        err.message = format!(
+            "{} (tried base directory: {}); pass working_dir or an absolute path",
+            err.message,
+            base.display()
+        )
+        .into();
+    }
+    err
+}
+
 /// (from the request `_meta`, see [`client_declared_cwd`]) when available, else
 /// delegates to [`validate_path`]. In both unset-`working_dir` branches,
 /// missing-path errors are enriched with the base directory tried and a hint
@@ -346,17 +363,7 @@ pub(crate) fn resolve_analyze_path(
     if let Some(wd) = working_dir {
         validate_path_relative_to(path, true, std::path::Path::new(wd))
     } else if let Some(cwd) = client_cwd {
-        validate_path_relative_to(path, true, cwd).map_err(|mut err| {
-            if err.message.starts_with("path not found") {
-                err.message = format!(
-                    "{} (tried base directory: {}); pass working_dir or an absolute path",
-                    err.message,
-                    cwd.display()
-                )
-                .into();
-            }
-            err
-        })
+        validate_path_relative_to(path, true, cwd).map_err(|err| with_base_dir_hint(err, cwd))
     } else {
         validate_path(path, true).map_err(|mut err| {
             if err.message.starts_with("path not found") {
@@ -364,12 +371,7 @@ pub(crate) fn resolve_analyze_path(
                     .ok()
                     .or_else(|| std::env::current_dir().ok());
                 if let Some(base) = base_dir {
-                    err.message = format!(
-                        "{} (tried base directory: {}); pass working_dir or an absolute path",
-                        err.message,
-                        base.display()
-                    )
-                    .into();
+                    err = with_base_dir_hint(err, &base);
                 }
             }
             err
@@ -523,6 +525,22 @@ mod tests {
             "message must include the working_dir hint: {}",
             err.message
         );
+    }
+
+    #[test]
+    fn with_base_dir_hint_leaves_other_messages_unchanged() {
+        // Arrange: a non-`path not found` error
+        let err = ErrorData::new(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "current working directory is inaccessible".to_string(),
+            None,
+        );
+
+        // Act
+        let out = with_base_dir_hint(err, std::path::Path::new("/tmp"));
+
+        // Assert
+        assert_eq!(out.message, "current working directory is inaccessible");
     }
 
     /// Builds a `RequestMetaObject` carrying the given `_meta` value for the

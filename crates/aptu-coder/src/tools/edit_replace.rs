@@ -14,7 +14,7 @@ use tracing::instrument;
 use crate::EditReplaceOutputMetadata;
 use crate::tools::EditHandlerContext;
 use crate::tools::common::{err_to_tool_result, error_meta, no_cache_meta};
-use crate::validation::{canonical_cwd, validate_path_relative_to};
+use crate::validation::{canonical_cwd, validate_path_relative_to, with_base_dir_hint};
 
 /// Number of consecutive not_found or ambiguous edit_replace failures on the same
 /// (session_id, canonical_path) pair before returning a stale-context directive error.
@@ -98,8 +98,12 @@ fn resolve_edit_path(
         }
     } else {
         let resolved = match client_cwd {
-            Some(cwd) => validate_path_relative_to(path, true, cwd),
-            None => canonical_cwd().and_then(|cwd| validate_path_relative_to(path, true, &cwd)),
+            Some(cwd) => {
+                validate_path_relative_to(path, true, cwd).map_err(|e| with_base_dir_hint(e, cwd))
+            }
+            None => canonical_cwd().and_then(|cwd| {
+                validate_path_relative_to(path, true, &cwd).map_err(|e| with_base_dir_hint(e, &cwd))
+            }),
         };
         match resolved {
             Ok(p) => p,

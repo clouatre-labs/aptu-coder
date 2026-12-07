@@ -10,7 +10,9 @@ use tracing::instrument;
 
 use crate::tools::EditHandlerContext;
 use crate::tools::common::{err_to_tool_result, error_meta, no_cache_meta};
-use crate::validation::{canonical_cwd, path_error_subtype, validate_path_relative_to};
+use crate::validation::{
+    canonical_cwd, path_error_subtype, validate_path_relative_to, with_base_dir_hint,
+};
 
 #[instrument(skip(params, ctx, span, t_start), fields(path = %params.path))]
 pub(crate) async fn edit_overwrite(
@@ -48,10 +50,12 @@ pub(crate) async fn edit_overwrite(
         }
     } else {
         let resolved = match ctx.client_cwd.as_deref() {
-            Some(cwd) => validate_path_relative_to(&params.path, false, cwd),
-            None => {
-                canonical_cwd().and_then(|cwd| validate_path_relative_to(&params.path, false, &cwd))
-            }
+            Some(cwd) => validate_path_relative_to(&params.path, false, cwd)
+                .map_err(|e| with_base_dir_hint(e, cwd)),
+            None => canonical_cwd().and_then(|cwd| {
+                validate_path_relative_to(&params.path, false, &cwd)
+                    .map_err(|e| with_base_dir_hint(e, &cwd))
+            }),
         };
         match resolved {
             Ok(p) => p,

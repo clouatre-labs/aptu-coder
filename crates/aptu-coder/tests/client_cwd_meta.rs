@@ -189,6 +189,56 @@ async fn invalid_meta_cwd_is_ignored_and_reports_process_cwd_base() {
     }
 }
 
+/// edit_replace and edit_overwrite with `working_dir` unset report the tried
+/// base directory and the `working_dir` hint on a missing relative path: the
+/// process CWD without _meta, the _meta directory when it is valid (#1878).
+#[tokio::test]
+async fn edit_tools_unset_working_dir_missing_path_report_base_dir_hint() {
+    // Arrange
+    let (_guard, base) = make_dir_with_sample("placeholder.rs");
+    let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+    let missing = "missing_dir/nonexistent.rs";
+
+    // Act + Assert
+    for tool in ["edit_replace", "edit_overwrite"] {
+        let args = match tool {
+            "edit_replace" => json!({ "path": missing, "old_text": "a", "new_text": "b" }),
+            _ => json!({ "path": missing, "content": "x" }),
+        };
+
+        let without_meta = send_raw_request(
+            common::make_test_analyzer(),
+            "tools/call",
+            json!({ "name": tool, "arguments": args }),
+        )
+        .await;
+        let text = text_of(&without_meta);
+        assert!(
+            text.starts_with("path not found"),
+            "{tool} without _meta, got: {text}"
+        );
+        assert!(
+            text.contains(&format!("tried base directory: {}", cwd.display())),
+            "{tool} without _meta must name process cwd, got: {text}"
+        );
+        assert!(
+            text.contains("pass working_dir or an absolute path"),
+            "{tool} without _meta must include hint, got: {text}"
+        );
+
+        let with_meta = call_tool_raw_with_meta(tool, args, cwd_meta(&base)).await;
+        let text = text_of(&with_meta);
+        assert!(
+            text.starts_with("path not found"),
+            "{tool} with _meta, got: {text}"
+        );
+        assert!(
+            text.contains(&format!("tried base directory: {}", base.display())),
+            "{tool} with _meta must name the _meta directory, got: {text}"
+        );
+    }
+}
+
 /// edit_overwrite metrics carry `client_cwd_used: true` when _meta was used and
 /// omit it (false) otherwise.
 #[tokio::test]
