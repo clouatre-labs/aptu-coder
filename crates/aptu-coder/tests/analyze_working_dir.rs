@@ -137,3 +137,46 @@ async fn analyze_module_missing_path_without_working_dir_reports_base_dir() {
     )
     .await;
 }
+
+/// analyze_file suggests did-you-mean candidates when a guessed relative path
+/// misses but a basename match exists under the working_dir.
+#[tokio::test]
+async fn analyze_file_suggests_did_you_mean_on_path_not_found() {
+    // Arrange
+    let (temp_dir, working_dir) = write_temp_sample("src/target.rs", "fn greet() {}\n");
+
+    // Act: request a wrong relative path whose basename matches
+    let resp = call_tool_raw(
+        "analyze_file",
+        serde_json::json!({
+            "path": "src/typo/target.rs",
+            "working_dir": working_dir
+        }),
+    )
+    .await;
+
+    // Assert
+    assert!(
+        resp["result"]["isError"].as_bool().unwrap_or(false),
+        "expected error but got success: {resp}"
+    );
+    let msg = resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("should have error text");
+    assert!(
+        msg.starts_with("path not found"),
+        "expected 'path not found' prefix, got: {msg}"
+    );
+    assert!(
+        msg.contains("Did you mean:"),
+        "expected 'Did you mean:' line in error message, got: {msg}"
+    );
+    let expected = std::fs::canonicalize(temp_dir.path().join("src/target.rs"))
+        .expect("should canonicalize candidate");
+    assert!(
+        msg.contains(&expected.display().to_string()),
+        "expected absolute candidate '{}' in error message, got: {msg}",
+        expected.display()
+    );
+    drop(temp_dir);
+}

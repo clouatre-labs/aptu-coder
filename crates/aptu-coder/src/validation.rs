@@ -333,19 +333,28 @@ pub(crate) fn validate_path_relative_to(
 ///
 /// When `working_dir` is `Some`, delegates to [`validate_path_relative_to`]
 /// requiring the target to exist. When `None`, resolves against `client_cwd`
-/// Appends the base directory tried and the `working_dir` hint to a
-/// `path not found` error from an unset-`working_dir` resolution. The
-/// `"path not found"` prefix is preserved so [`path_error_subtype`] still
-/// classifies the message as `"path_not_found"`; any other message passes
-/// through unchanged.
-pub(crate) fn with_base_dir_hint(mut err: ErrorData, base: &std::path::Path) -> ErrorData {
+/// (from the request `_meta`, see [`client_declared_cwd`]) when available,
+/// else delegates to [`validate_path`]. In all branches, missing-path errors
+/// are enriched with the base directory tried while preserving the
+/// `"path not found"` prefix so [`path_error_subtype`] still classifies them
+/// as `"path_not_found"`.
+pub(crate) fn with_base_dir_hint(
+    mut err: ErrorData,
+    base: &std::path::Path,
+    requested: &str,
+) -> ErrorData {
     if err.message.starts_with("path not found") {
+        let candidates = aptu_coder_core::find_path_candidates(base, requested, 6, 5);
         err.message = format!(
             "{} (tried base directory: {}); pass working_dir or an absolute path",
             err.message,
             base.display()
         )
         .into();
+        if !candidates.is_empty() {
+            let list: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+            err.message = format!("{}\nDid you mean: {}", err.message, list.join(", ")).into();
+        }
     }
     err
 }
@@ -362,8 +371,9 @@ pub(crate) fn resolve_analyze_path(
 ) -> Result<std::path::PathBuf, ErrorData> {
     if let Some(wd) = working_dir {
         validate_path_relative_to(path, true, std::path::Path::new(wd))
+            .map_err(|err| with_base_dir_hint(err, std::path::Path::new(wd), path))
     } else if let Some(cwd) = client_cwd {
-        validate_path_relative_to(path, true, cwd).map_err(|err| with_base_dir_hint(err, cwd))
+        validate_path_relative_to(path, true, cwd).map_err(|err| with_base_dir_hint(err, cwd, path))
     } else {
         validate_path(path, true).map_err(|mut err| {
             if err.message.starts_with("path not found") {
@@ -371,7 +381,7 @@ pub(crate) fn resolve_analyze_path(
                     .ok()
                     .or_else(|| std::env::current_dir().ok());
                 if let Some(base) = base_dir {
-                    err = with_base_dir_hint(err, &base);
+                    err = with_base_dir_hint(err, &base, path);
                 }
             }
             err
@@ -537,10 +547,69 @@ mod tests {
         );
 
         // Act
-        let out = with_base_dir_hint(err, std::path::Path::new("/tmp"));
+        let out = with_base_dir_hint(err, std::path::Path::new("/tmp"), "x.txt");
 
         // Assert
         assert_eq!(out.message, "current working directory is inaccessible");
+    }
+
+    #[test]
+    fn with_base_dir_hint_appends_did_you_mean_with_absolute_candidates() {
+        // Arrange: a temp base dir containing one basename match
+        let tmp = tempfile::TempDir::new().expect("temp dir");
+        let target = tmp.path().join("sample.rs");
+        std::fs::write(&target, b"fn main() {}").expect("write");
+        let err = ErrorData::new(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "path not found: sample.rs".to_string(),
+            None,
+        );
+
+        // Act
+        let out = with_base_dir_hint(err, tmp.path(), "sample.rs");
+
+        // Assert: prefix preserved, base dir hint kept, candidate is absolute
+        assert!(out.message.starts_with("path not found"));
+        assert!(out.message.contains("tried base directory"));
+        assert!(out.message.contains("Did you mean:"));
+        let expected = std::fs::canonicalize(&target).expect("canonical");
+        assert!(out.message.contains(&expected.display().to_string()));
+    }
+
+    #[test]
+    fn with_base_dir_hint_without_candidates_keeps_message_and_prefix() {
+        // Arrange: temp base dir with no match
+        let tmp = tempfile::TempDir::new().expect("temp dir");
+        std::fs::write(tmp.path().join("other.rs"), b"x").expect("write");
+        let err = ErrorData::new(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "path not found: missing.rs".to_string(),
+            None,
+        );
+
+        // Act
+        let out = with_base_dir_hint(err, tmp.path(), "missing.rs");
+
+        // Assert: enriched with base dir but no candidate line; prefix kept
+        assert!(out.message.starts_with("path not found"));
+        assert!(!out.message.contains("Did you mean"));
+        assert_eq!(path_error_subtype(&out), "path_not_found");
+    }
+
+    #[test]
+    fn path_error_subtype_still_classifies_candidate_enriched_errors() {
+        // Arrange: candidate-enriched message via a real match
+        let tmp = tempfile::TempDir::new().expect("temp dir");
+        std::fs::write(tmp.path().join("hit.rs"), b"x").expect("write");
+        let err = ErrorData::new(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "path not found: hit.rs".to_string(),
+            None,
+        );
+        let out = with_base_dir_hint(err, tmp.path(), "hit.rs");
+
+        // Act + Assert
+        assert_eq!(path_error_subtype(&out), "path_not_found");
     }
 
     /// Builds a `RequestMetaObject` carrying the given `_meta` value for the
