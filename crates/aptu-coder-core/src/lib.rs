@@ -76,7 +76,7 @@ pub use edit::{
 pub use lang::{language_for_extension, supported_languages};
 pub use pagination::{CursorData, PaginationError};
 pub use parser::ParserError;
-pub use traversal::{TraversalError, WalkEntry};
+pub use traversal::{TraversalError, WalkEntry, find_path_candidates};
 pub use types::{
     AnalysisMode, AnalyzeDirectoryParams, AnalyzeFileField, AnalyzeFileParams, AnalyzeModuleParams,
     BatchEdit, BatchEditResult, CallEdge, CallInfo, ClassInfo, DefUseKind, DefUseSite,

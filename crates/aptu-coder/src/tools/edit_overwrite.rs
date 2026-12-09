@@ -51,10 +51,10 @@ pub(crate) async fn edit_overwrite(
     } else {
         let resolved = match ctx.client_cwd.as_deref() {
             Some(cwd) => validate_path_relative_to(&params.path, false, cwd)
-                .map_err(|e| with_base_dir_hint(e, cwd)),
+                .map_err(|e| with_base_dir_hint(e, cwd, &params.path)),
             None => canonical_cwd().and_then(|cwd| {
                 validate_path_relative_to(&params.path, false, &cwd)
-                    .map_err(|e| with_base_dir_hint(e, &cwd))
+                    .map_err(|e| with_base_dir_hint(e, &cwd, &params.path))
             }),
         };
         match resolved {

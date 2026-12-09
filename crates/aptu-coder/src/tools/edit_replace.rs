@@ -98,11 +98,11 @@ fn resolve_edit_path(
         }
     } else {
         let resolved = match client_cwd {
-            Some(cwd) => {
-                validate_path_relative_to(path, true, cwd).map_err(|e| with_base_dir_hint(e, cwd))
-            }
+            Some(cwd) => validate_path_relative_to(path, true, cwd)
+                .map_err(|e| with_base_dir_hint(e, cwd, path)),
             None => canonical_cwd().and_then(|cwd| {
-                validate_path_relative_to(path, true, &cwd).map_err(|e| with_base_dir_hint(e, &cwd))
+                validate_path_relative_to(path, true, &cwd)
+                    .map_err(|e| with_base_dir_hint(e, &cwd, path))
             }),
         };
         match resolved {

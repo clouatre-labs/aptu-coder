@@ -184,6 +184,55 @@ fn walk_directory_sync(root: &Path, start: Instant) -> Result<Vec<WalkEntry>, Tr
     Ok(entries)
 }
 
+/// Finds up to `limit` absolute-path candidates under `base` that resemble a
+/// requested (missing) path. A candidate matches when its file name equals the
+/// requested path's file name, or when its path relative to `base` ends with
+/// the requested path's components. Directories are skipped; the walk is
+/// gitignore-aware and depth-capped at `max_depth`. Used to enrich
+/// `path not found` errors with did-you-mean suggestions; the success path
+/// never calls this.
+pub fn find_path_candidates(
+    base: &Path,
+    requested: &str,
+    max_depth: u8,
+    limit: usize,
+) -> Vec<PathBuf> {
+    let requested_path = std::path::Path::new(requested);
+    let requested_components: Vec<_> = requested_path
+        .components()
+        .map(|c| c.as_os_str().to_owned())
+        .collect();
+    if requested_components.is_empty() {
+        return Vec::new();
+    }
+    let canonical_base = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let walker = WalkBuilder::new(&canonical_base)
+        .max_depth(Some(max_depth as usize))
+        .build();
+    for entry in walker.flatten() {
+        if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        let rel = path.strip_prefix(&canonical_base).unwrap_or(path);
+        let rel_components: Vec<_> = rel.components().map(|c| c.as_os_str().to_owned()).collect();
+        let basename_matches = requested_components
+            .last()
+            .is_some_and(|last| path.file_name().is_some_and(|name| name == last));
+        let suffix_matches = rel_components.len() >= requested_components.len()
+            && rel_components[rel_components.len() - requested_components.len()..]
+                == requested_components[..];
+        if (basename_matches || suffix_matches) && !candidates.iter().any(|c| c.as_path() == path) {
+            candidates.push(path.to_path_buf());
+            if candidates.len() >= limit {
+                break;
+            }
+        }
+    }
+    candidates
+}
+
 /// Return the set of absolute paths changed relative to `git_ref` in the repository
 /// containing `dir`. Invokes git without shell interpolation.
 ///
@@ -576,5 +625,75 @@ mod tests {
                 (PathBuf::from("/tmp/proj/src"), 2),
             ]
         );
+    }
+
+    fn write_file(path: &Path, contents: &[u8]) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn find_path_candidates_returns_unique_basename_match_as_absolute_path() {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("src/target.rs");
+        write_file(&target, b"fn main() {}");
+        write_file(&tmp.path().join("other.rs"), b"// x");
+
+        // Act
+        let found = find_path_candidates(tmp.path(), "target.rs", 6, 5);
+
+        // Assert
+        let canonical = std::fs::canonicalize(&target).unwrap();
+        assert_eq!(found, vec![canonical]);
+    }
+
+    #[test]
+    fn find_path_candidates_returns_multiple_matches_up_to_limit_without_duplicates() {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..7 {
+            // put a dup.rs in each of 7 dirs (depth 2)
+            write_file(&tmp.path().join(format!("dir{i}/dup.rs")), b"x");
+        }
+
+        // Act
+        let found = find_path_candidates(tmp.path(), "dup.rs", 6, 5);
+
+        // Assert: capped at 5, no duplicates, all absolute
+        assert_eq!(found.len(), 5);
+        let mut sorted = found.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 5);
+        assert!(found.iter().all(|p| p.is_absolute()));
+    }
+
+    #[test]
+    fn find_path_candidates_returns_empty_and_respects_gitignore_and_depth_cap() {
+        // Arrange: git repo with gitignored match (skipped) and a match beyond depth 6 (skipped)
+        let tmp = tempfile::tempdir().unwrap();
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(tmp.path())
+            .output()
+            .unwrap();
+        write_file(&tmp.path().join(".gitignore"), b"ignored.rs\n");
+        write_file(&tmp.path().join("ignored.rs"), b"x");
+        let deep = tmp.path().join("d1/d2/d3/d4/d5/d6/deep.rs");
+        write_file(&deep, b"x");
+        write_file(&tmp.path().join("unrelated.rs"), b"x");
+
+        // Act
+        let none = find_path_candidates(tmp.path(), "missing.rs", 6, 5);
+        let ignored = find_path_candidates(tmp.path(), "ignored.rs", 6, 5);
+        let too_deep = find_path_candidates(tmp.path(), "deep.rs", 6, 5);
+
+        // Assert
+        assert!(none.is_empty());
+        assert!(ignored.is_empty());
+        assert!(too_deep.is_empty());
     }
 }
