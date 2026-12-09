@@ -333,10 +333,11 @@ pub(crate) fn validate_path_relative_to(
 ///
 /// When `working_dir` is `Some`, delegates to [`validate_path_relative_to`]
 /// requiring the target to exist. When `None`, resolves against `client_cwd`
-/// Appends the base directory tried and a `Did you mean` candidate list to a
-/// `path not found` error. The `"path not found"` prefix is preserved so
-/// [`path_error_subtype`] still classifies the message as `"path_not_found"`;
-/// any other message passes through unchanged.
+/// (from the request `_meta`, see [`client_declared_cwd`]) when available,
+/// else delegates to [`validate_path`]. In all branches, missing-path errors
+/// are enriched with the base directory tried while preserving the
+/// `"path not found"` prefix so [`path_error_subtype`] still classifies them
+/// as `"path_not_found"`.
 pub(crate) fn with_base_dir_hint(
     mut err: ErrorData,
     base: &std::path::Path,

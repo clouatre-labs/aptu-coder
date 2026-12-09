@@ -210,7 +210,6 @@ pub fn find_path_candidates(
     let canonical_base = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
     let requested_suffix = requested_components.as_slice();
     let mut candidates: Vec<PathBuf> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
     let walker = WalkBuilder::new(&canonical_base)
         .max_depth(Some(max_depth as usize))
         .build();
@@ -234,7 +233,7 @@ pub fn find_path_candidates(
             }
             Err(_) => false,
         };
-        if (basename_matches || suffix_matches) && seen.insert(path.to_path_buf()) {
+        if basename_matches || suffix_matches {
             candidates.push(path.to_path_buf());
             if candidates.len() >= limit {
                 break;
