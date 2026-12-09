@@ -431,7 +431,8 @@ jobs:
               }
             }' | gh api graphql --input -
 
-      - name: Create pull request with auto-merge
+      - name: Create pull request and merge when green
+        timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.tap-token.outputs.token }}
         run: |
@@ -445,8 +446,28 @@ jobs:
             --head "$BRANCH_NAME" \
             --base main
 
-          # Auto-merge after Audit check passes (ruleset requires status checks)
-          gh pr merge "$BRANCH_NAME" --auto --squash --delete-branch
+          # Merge directly once the ruleset-required checks pass. GitHub's
+          # auto-merge evaluator is unreliable for app-token PRs already green
+          # at registration (observed on v0.49.0; see Pragmatic.Design #266,
+          # community discussion #190610): a registered --auto request may
+          # never act. Polling and merging directly removes that dependency.
+          MERGED=""
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+            sleep 60
+            STATE="$(gh pr view "$BRANCH_NAME" --json state --jq .state)"
+            if [ "$STATE" = "MERGED" ]; then
+              MERGED=1
+              break
+            fi
+            STATUS="$(gh pr view "$BRANCH_NAME" --json mergeStateStatus --jq .mergeStateStatus)"
+            if [ "$STATUS" = "CLEAN" ]; then
+              gh pr merge "$BRANCH_NAME" --squash --delete-branch && MERGED=1 && break
+            fi
+          done
+          if [ -z "$MERGED" ]; then
+            echo "PR not merged within timeout (mergeStateStatus: $(gh pr view "$BRANCH_NAME" --json mergeStateStatus --jq .mergeStateStatus))" >&2
+            exit 1
+          fi
 
   publish-registry:
     name: Publish to MCP Registry
