@@ -205,8 +205,12 @@ pub fn find_path_candidates(
     if requested_components.is_empty() {
         return Vec::new();
     }
+    // Canonicalize the base exactly once so the walk and every relative
+    // comparison below use a single stable prefix.
     let canonical_base = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let requested_suffix = requested_components.as_slice();
     let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
     let walker = WalkBuilder::new(&canonical_base)
         .max_depth(Some(max_depth as usize))
         .build();
@@ -215,15 +219,22 @@ pub fn find_path_candidates(
             continue;
         }
         let path = entry.path();
-        let rel = path.strip_prefix(&canonical_base).unwrap_or(path);
-        let rel_components: Vec<_> = rel.components().map(|c| c.as_os_str().to_owned()).collect();
-        let basename_matches = requested_components
+        let basename_matches = requested_suffix
             .last()
-            .is_some_and(|last| path.file_name().is_some_and(|name| name == last));
-        let suffix_matches = rel_components.len() >= requested_components.len()
-            && rel_components[rel_components.len() - requested_components.len()..]
-                == requested_components[..];
-        if (basename_matches || suffix_matches) && !candidates.iter().any(|c| c.as_path() == path) {
+            .is_some_and(|last| path.file_name().is_some_and(|n| n == last.as_os_str()));
+        let suffix_matches = match path.strip_prefix(&canonical_base) {
+            Ok(rel) => {
+                let rel_count = rel.components().count();
+                rel_count >= requested_suffix.len()
+                    && rel
+                        .components()
+                        .skip(rel_count - requested_suffix.len())
+                        .zip(requested_suffix)
+                        .all(|(a, b)| a.as_os_str() == *b)
+            }
+            Err(_) => false,
+        };
+        if (basename_matches || suffix_matches) && seen.insert(path.to_path_buf()) {
             candidates.push(path.to_path_buf());
             if candidates.len() >= limit {
                 break;
