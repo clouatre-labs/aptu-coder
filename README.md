@@ -12,6 +12,9 @@
 
 <p align="center">A Model Context Protocol (MCP) code-intelligence server that gives AI coding agents pre-parsed symbol tables instead of raw file bytes, cutting token usage by up to 59% in the cited benchmark conditions (see <a href="#benchmarks">Benchmarks</a>). OpenSSF silver certified: fewer than 1% of open source projects reach this level.</p>
 
+> [!CAUTION]
+> **Archived (December 2026, final release `v0.49.0`)**: This repository is no longer actively maintained. Empirical telemetry across local agent harnesses (`pi`, `Claude Code`, `Goose`, and `Antigravity`) showed that 97% of `aptu-coder` calls duplicated native shell and file-edit tools with higher error rates and larger outputs, while tree-sitter AST analysis accounted for under 3% of calls. Modern coding harnesses now ship native editing, OS sandboxing, and LSP/code-intelligence primitives built in. For dedicated code-graph or architecture workflows, see [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) or [archify](https://github.com/tt-a1i/archify).
+
 <!-- mcp-name: io.github.clouatre-labs/aptu-coder -->
 
 > [!NOTE]

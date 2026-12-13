@@ -7,7 +7,7 @@ SPDX-FileCopyrightText = "2026 aptu-coder Contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = [".github/**/*.yml", ".github/**/*.yaml", ".github/**/*.md"]
+path = [".github/**/*.yml", ".github/**/*.yaml", ".github/**/*.md", ".github/**/*.json"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 aptu-coder Contributors"
 SPDX-License-Identifier = "Apache-2.0"
